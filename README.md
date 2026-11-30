@@ -25,7 +25,7 @@ Copy Text (Ctrl+A + Ctrl+C)
           │
           ▼
 ┌─────────────────────────┐
-│   Clipboard Monitor     │ ──(Every copy, even of the same text; length < 50 skipped)
+│   Clipboard Monitor     │ ──(Windows change events; every copy, even of the same text; length < 50 skipped)
 └────────────┬────────────┘
              │
              ▼
@@ -59,6 +59,8 @@ Copy Text (Ctrl+A + Ctrl+C)
 
 - Every copy is read aloud, including copying the same text again. A re-copy of identical text within 3 seconds counts as one copy (a double Ctrl+C).
 - Copies are queued and played in order; a new copy never interrupts the document that is playing.
+- Voice-typing tools such as Wispr Flow put the dictated text on the clipboard, paste it, then put your previous clipboard back. The dictated text is read; the clipboard going back to the text it held just before, within 5 seconds, is ignored.
+- The app does not poll: a hidden window receives a Windows notification on every clipboard change. The same window hears Windows shutting down, restarting or signing out, so the app logs it and stops its workers cleanly.
 - Audio lives in one folder, `audio_store/`: `<key>.mp3` plus `<key>.json` (text, model, voice, speed, size, created, last used, use count). The key is a SHA-256 of chunk text, model, voice and speed, so re-copied text plays from the store without calling the API.
 - While monitoring is paused, the tray icon turns grey and its tooltip says "Paused".
 
@@ -136,9 +138,17 @@ When running, AI Listener operates quietly in your system tray (supporting both 
 
 ---
 
-## 🧪 Testing Notifications & Components
+## 🧪 Testing
 
-Run the standalone test script to test notifications, text cleaner, chunker, and config loading:
+Automated tests (standard-library `unittest`, no extra packages):
+
+```bash
+python -m unittest discover -s tests -t . -v
+```
+
+They cover the copy filter (re-copy replay, double Ctrl+C, Wispr Flow-style clipboard restores), the event-driven clipboard listener against the real Windows clipboard (restored afterwards; skipped while the PC is locked), Windows session-end handling, the audio store and queue order, prompt shutdown, the tray icon colours, and pricing. Test logs go to a temporary folder, never to `logs/`. The tests' clipboard writes carry a private marker format (`AIListener.IgnoreThisCopy`), so an AI Listener running on the same PC stays silent while they run. `pytest tests` works too if pytest is installed in the venv.
+
+For a manual check of the notification dialogs, text cleaner and chunker:
 
 ```bash
 python test_app.py
@@ -172,7 +182,7 @@ python metrics_report.py --monthly --by-model    # per month and per model, with
 python metrics_report.py --daily                 # per day
 ```
 
-`estimated_cost_usd` is the app's own estimate, not an OpenAI invoice.
+`estimated_cost_usd` is the app's own estimate, not an OpenAI invoice. For gpt-4o-mini-tts it is about $0.015 per minute of generated audio plus a small text-input charge (see `utils/pricing.py` for rates and sources); the report also recalculates older entries with the current rates.
 
 ---
 
@@ -184,7 +194,8 @@ AI_listener/
 ├── metrics_report.py         # Usage and cost summary from logs/metrics.log
 ├── Start AI Listener.vbs     # Silent launcher (desktop shortcut target)
 ├── CLAUDE.md                 # Notes for AI coding assistants
-├── test_app.py               # Standalone test suite for notifications & services
+├── test_app.py               # Manual check: notification dialogs, cleaner, chunker
+├── tests/                    # Automated tests (python -m unittest discover -s tests -t .)
 ├── .env                      # Environment variables & secrets (ignored)
 ├── .env.example              # Configuration template
 ├── requirements.txt          # Dependencies list
@@ -196,7 +207,7 @@ AI_listener/
 │   └── icon-tray.svg         # Waveform; reference for ui/icon_art.py
 │
 ├── services/
-│   ├── clipboard_monitor.py  # Background clipboard polling
+│   ├── clipboard_monitor.py  # Event-driven clipboard listener & copy filter
 │   ├── text_cleaner.py       # Markdown & AI text preprocessor
 │   ├── chunker.py            # Sentence-boundary text splitter
 │   ├── audio_store.py        # Central audio store (one mp3 + JSON per hash key)
@@ -215,5 +226,6 @@ AI_listener/
 └── utils/
     ├── config_loader.py      # Environment configuration dataclass
     ├── logger.py             # Structured logger & metrics collector
+    ├── pricing.py            # TTS cost estimate
     └── hashing.py            # SHA-256 cache key generator
 ```

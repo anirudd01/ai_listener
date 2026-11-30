@@ -1,6 +1,6 @@
-"""Summarizes logs/metrics.log: total estimated spend and seconds of generated audio.
+"""Summarizes logs/metrics.log: requests, characters, estimated spend and seconds of generated audio.
 
-Only fresh OpenAI generations are logged; local cache hits and replays make no API call and no entry.
+Only fresh OpenAI generations are logged; audio replayed from the store makes no API call and no entry.
 """
 
 import argparse
@@ -8,15 +8,22 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
-# OpenAI TTS returns 128 kbps MP3 (16,000 bytes per second of audio)
-MP3_BYTES_PER_SEC = 16000
+from utils.pricing import MP3_BYTES_PER_SEC, estimate_cost_usd
+
 # Same rule as services/openai_tts.py: below 150 bytes per char at 1x speed means a cut-off stream
 MIN_BYTES_PER_CHAR_AT_1X = 150
 
+
 def format_seconds(seconds: float) -> str:
     """Formats seconds as 'Hh Mm Ss'."""
-    s = int(round(seconds))
+    s = round(seconds)
     return f"{s // 3600}h {s % 3600 // 60}m {s % 60}s"
+
+
+def new_group() -> list:
+    """Returns an empty group: requests, characters, logged cost, recalculated cost, audio seconds."""
+    return [0, 0, 0.0, 0.0, 0.0]
+
 
 def main() -> None:
     """Reads metrics log lines and prints cost and audio-duration totals."""
@@ -32,13 +39,13 @@ def main() -> None:
         print(f"Metrics file not found: {path}")
         return
 
-    total_cost = total_audio = total_wait = 0.0
-    requests = chars = bad_lines = 0
+    total = new_group()
+    total_wait = 0.0
+    bad_lines = 0
     truncated = []
-    # Per group: requests, characters, cost, audio seconds
-    daily = defaultdict(lambda: [0, 0, 0.0, 0.0])
-    monthly = defaultdict(lambda: [0, 0, 0.0, 0.0])
-    by_model = defaultdict(lambda: [0, 0, 0.0, 0.0])
+    daily = defaultdict(new_group)
+    monthly = defaultdict(new_group)
+    by_model = defaultdict(new_group)
 
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
@@ -53,11 +60,8 @@ def main() -> None:
         audio_bytes = int(entry.get("audio_bytes", 0))
         audio_sec = audio_bytes / MP3_BYTES_PER_SEC
         char_count = int(entry.get("char_count", 0))
-
-        requests += 1
-        chars += char_count
-        total_cost += cost
-        total_audio += audio_sec
+        model = entry.get("model", "?")
+        recalc = estimate_cost_usd(model, char_count, audio_bytes)
         total_wait += float(entry.get("duration_sec", 0.0))
 
         speed = max(float(entry.get("speed", 1.0)), 0.25)
@@ -65,17 +69,20 @@ def main() -> None:
             truncated.append(entry)
 
         timestamp = entry.get("timestamp", "")
-        for group in (daily[timestamp[:10]], monthly[timestamp[:7]], by_model[entry.get("model", "?")]):
+        for group in (total, daily[timestamp[:10]], monthly[timestamp[:7]], by_model[model]):
             group[0] += 1
             group[1] += char_count
             group[2] += cost
-            group[3] += audio_sec
+            group[3] += recalc
+            group[4] += audio_sec
 
+    requests, chars, logged_cost, recalc_cost, audio = total
     print(f"Metrics file        : {path}")
     print(f"TTS requests        : {requests}")
     print(f"Characters sent     : {chars:,}")
-    print(f"Total spend (est.)  : ${total_cost:.4f}")
-    print(f"Audio generated     : {total_audio:,.1f} sec ({format_seconds(total_audio)})  [from audio_bytes]")
+    print(f"Spend, as logged    : ${logged_cost:.4f}  [estimate written at request time]")
+    print(f"Spend, recalculated : ${recalc_cost:.4f}  [current pricing, see utils/pricing.py]")
+    print(f"Audio generated     : {audio:,.1f} sec ({format_seconds(audio)})  [from audio_bytes]")
     print(f"API wait time       : {total_wait:,.1f} sec ({format_seconds(total_wait)})  [sum of duration_sec]")
     if bad_lines:
         print(f"Unparseable lines   : {bad_lines}")
@@ -95,13 +102,13 @@ def main() -> None:
 
 
 def print_breakdown(label: str, groups: dict) -> None:
-    """Prints requests, characters, cost, audio length and cost per audio minute for each group."""
+    """Prints requests, characters, logged and recalculated cost, and audio length for each group."""
     width = max(len(label), *(len(k) for k in groups))
-    print(f"\n{label:<{width}}   Requests   Characters      Cost        Audio   $/audio-min")
+    print(f"\n{label:<{width}}   Requests   Characters    Logged    Recalc.        Audio")
     for key in sorted(groups):
-        n, chars, cost, sec = groups[key]
-        per_min = cost / (sec / 60) if sec else 0.0
-        print(f"{key:<{width}}   {n:>8}   {chars:>10,}   ${cost:>7.2f}   {format_seconds(sec):>10}   ${per_min:>9.4f}")
+        n, chars, cost, recalc, sec = groups[key]
+        print(f"{key:<{width}}   {n:>8}   {chars:>10,}   ${cost:>7.2f}   ${recalc:>7.2f}   {format_seconds(sec):>10}")
+
 
 if __name__ == "__main__":
     main()

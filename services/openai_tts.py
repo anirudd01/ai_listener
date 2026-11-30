@@ -1,9 +1,11 @@
 """OpenAI Text-to-Speech API integration service with metrics tracking and key validation."""
 
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
+
 import openai
+
 from utils.logger import get_logger, log_metrics
 
 # Healthy 128 kbps MP3 output is ~1000 bytes per input char at speed 1.0; a stalled stream yields far less
@@ -24,7 +26,7 @@ class OpenAITTSService:
         model: str = "tts-1",
         voice: str = "alloy",
         speed: float = 1.0,
-        notifier: Optional[Callable[[str, Optional[str]], None]] = None
+        notifier: Callable[[str, str | None], None] | None = None
     ):
         """Initializes client with API key, model, voice, playback speed, and optional user notifier."""
         self.api_key = api_key
@@ -55,7 +57,7 @@ class OpenAITTSService:
         except openai.AuthenticationError as e:
             self.logger.error(f"OpenAI Authentication Failed: {e}")
             return False
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - any failure means "not validated"; startup must not crash
             self.logger.error(f"OpenAI API Key validation error: {e}")
             return False
 
@@ -102,7 +104,7 @@ class OpenAITTSService:
             ) as response:
                 try:
                     response.stream_to_file(output_path)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - network/stream errors vary; the size check decides
                     # A stalled/dropped stream leaves a partial file; the size check treats it as incomplete
                     self.logger.error(f"TTS audio stream interrupted: {type(e).__name__}: {e}")
         except Exception as e:

@@ -2,7 +2,7 @@
 
 import queue
 import time
-from typing import Optional
+
 from services.audio_player import AudioPlayer
 from services.audio_store import AudioStore
 from services.chunker import TextChunker
@@ -12,7 +12,8 @@ from utils.config_loader import Config
 from utils.hashing import compute_text_hash
 from utils.logger import get_logger
 from workers.playback_worker import PlaybackWorker
-from workers.tts_worker import TTSWorker, TextTask
+from workers.tts_worker import TextTask, TTSWorker
+
 
 class PipelineManager:
     """Orchestrates producer-consumer streaming pipeline and manages application playback controls."""
@@ -43,9 +44,9 @@ class PipelineManager:
             audio_player=self.audio_player
         )
 
-        self._last_raw_text: Optional[str] = None
-        self._last_cleaned_text: Optional[str] = None
-        self._current_doc_id: Optional[str] = None
+        self._last_raw_text: str | None = None
+        self._last_cleaned_text: str | None = None
+        self._current_doc_id: str | None = None
 
     def start(self) -> None:
         """Starts worker threads for TTS generation and audio streaming."""

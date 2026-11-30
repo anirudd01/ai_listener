@@ -1,7 +1,7 @@
 """Splits long text documents into ordered, sentence-boundary-aware chunks for TTS streaming."""
 
 import re
-from typing import List
+
 
 class TextChunker:
     """Chunks text cleanly at sentence or word boundaries for incremental TTS generation."""
@@ -10,7 +10,7 @@ class TextChunker:
         """Initializes chunker with maximum character size per chunk."""
         self.chunk_size = chunk_size
 
-    def chunk_text(self, text: str) -> List[str]:
+    def chunk_text(self, text: str) -> list[str]:
         """Splits input text into ordered chunks respecting sentence boundaries."""
         if not text or not text.strip():
             return []

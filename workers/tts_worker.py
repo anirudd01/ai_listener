@@ -4,10 +4,12 @@ import queue
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+
 from services.audio_store import AudioStore
 from services.openai_tts import OpenAITTSService
 from utils.hashing import compute_cache_key
 from utils.logger import get_logger
+
 
 @dataclass
 class TextTask:
@@ -58,6 +60,7 @@ class TTSWorker:
     def stop(self) -> None:
         """Stops TTS worker thread."""
         self._running = False
+        self.text_queue.put(None)  # wake the worker so it exits now
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
         self.logger.info("TTS Generation Worker stopped.")
@@ -65,10 +68,10 @@ class TTSWorker:
     def _run(self) -> None:
         """Main processing loop fetching text tasks and outputting audio tasks."""
         while self._running:
-            try:
-                task: TextTask = self.text_queue.get(timeout=0.5)
-            except queue.Empty:
-                continue
+            task: TextTask | None = self.text_queue.get()  # blocks until work or the stop marker arrives
+            if task is None:
+                self.text_queue.task_done()
+                break
 
             try:
                 cache_key = compute_cache_key(
@@ -98,7 +101,7 @@ class TTSWorker:
                     text=task.text
                 )
                 self.audio_queue.put(audio_task)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - one bad chunk must not stop the worker thread
                 self.logger.error(f"Error in TTS worker processing chunk {task.chunk_index}: {e}")
             finally:
                 self.text_queue.task_done()

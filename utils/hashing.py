@@ -2,6 +2,7 @@
 
 import hashlib
 
+
 def compute_text_hash(text: str) -> str:
     """Computes a SHA-256 hash of normalized text for duplicate detection."""
     normalized = text.strip().encode("utf-8")

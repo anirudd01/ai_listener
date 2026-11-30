@@ -1,12 +1,13 @@
 """Standalone test script to verify notifications, text cleaning, chunking, and app services."""
 
-import sys
 import tkinter as tk
 from tkinter import messagebox
-from services.text_cleaner import TextCleaner
+
 from services.chunker import TextChunker
-from utils.hashing import compute_text_hash, compute_cache_key
+from services.text_cleaner import TextCleaner
 from utils.config_loader import load_config
+from utils.hashing import compute_cache_key, compute_text_hash
+
 
 def test_notification_dialog(title: str, message: str, dialog_type: str = "info") -> None:
     """Displays a test Tkinter notification dialog and verifies it closes cleanly."""
@@ -26,7 +27,7 @@ def test_notification_dialog(title: str, message: str, dialog_type: str = "info"
     # Process pending events and destroy Tk window cleanly
     root.update_idletasks()
     root.destroy()
-    print(f"[SUCCESS] Notification window closed cleanly.")
+    print("[SUCCESS] Notification window closed cleanly.")
 
 def test_text_cleaner() -> None:
     """Tests the text cleaner preprocessing pipeline with sample AI markdown."""

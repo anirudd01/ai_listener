@@ -1,11 +1,14 @@
 """System tray icon integration using pystray for desktop controls and state feedback."""
 
 import threading
-from typing import Callable, Optional
+from collections.abc import Callable
+
 import pystray
 from PIL import Image
+
 from ui.icon_art import draw_waveform_icon
 from utils.logger import get_logger
+
 
 class SystemTrayApp:
     """Manages system tray menu, icon generation, and user control callbacks."""
@@ -34,8 +37,8 @@ class SystemTrayApp:
         self.on_exit = on_exit
 
         self.logger = get_logger()
-        self.icon: Optional[pystray.Icon] = None
-        self._thread: Optional[threading.Thread] = None
+        self.icon: pystray.Icon | None = None
+        self._thread: threading.Thread | None = None
 
     def _create_icon_image(self, paused: bool = False) -> Image.Image:
         """Returns the 64x64 tray icon: coloured waveform when active, grey when paused."""
@@ -88,7 +91,7 @@ class SystemTrayApp:
                         lparam = pystray_win32.win32.WM_RBUTTONUP
                     return orig_notify(wparam, lparam)
                 self.icon._message_handlers[pystray_win32.win32.WM_NOTIFY] = custom_notify
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - relies on pystray internals; optional feature
                 self.logger.debug(f"Left-click hook skipped or unsupported: {e}")
 
     def start_non_blocking(self) -> None:
@@ -104,13 +107,13 @@ class SystemTrayApp:
         self._thread.start()
         self.logger.info("System tray icon started.")
 
-    def notify(self, message: str, title: Optional[str] = None) -> None:
+    def notify(self, message: str, title: str | None = None) -> None:
         """Shows a balloon/toast notification from the tray icon, if supported."""
         if not self.icon:
             return
         try:
             self.icon.notify(message, title or "AI Listener")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - notifications are best effort
             self.logger.debug(f"Tray notification skipped or unsupported: {e}")
 
     def set_title(self, title: str) -> None:
@@ -118,7 +121,7 @@ class SystemTrayApp:
         if self.icon:
             self.icon.title = title
 
-    def run(self, on_ready: Optional[Callable[["SystemTrayApp"], None]] = None) -> None:
+    def run(self, on_ready: Callable[["SystemTrayApp"], None] | None = None) -> None:
         """Runs system tray icon loop on the main thread (blocking).
 
         The icon is made visible immediately; if on_ready is provided it runs in a
