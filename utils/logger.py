@@ -2,9 +2,11 @@
 
 import json
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
+
+from utils.pricing import estimate_cost_usd
 
 _app_logger: logging.Logger | None = None
 _metrics_logger: logging.Logger | None = None
@@ -45,7 +47,6 @@ def setup_logging(log_dir: Path) -> tuple[logging.Logger, logging.Logger]:
 
 def get_logger() -> logging.Logger:
     """Returns the application logger instance."""
-    global _app_logger
     if _app_logger is None:
         setup_logging(Path("logs"))
     return _app_logger # type: ignore
@@ -61,19 +62,16 @@ def log_metrics(
     cache_hit: bool = False
 ) -> None:
     """Logs structured JSON metrics for usage, token estimation, and credit analysis."""
-    global _metrics_logger
     if _metrics_logger is None:
         setup_logging(Path("logs"))
 
     # Estimate tokens (~1 token per 4 characters for English text)
     estimated_tokens = max(1, round(char_count / 4.0))
 
-    # Pricing per 1000 characters: tts-1 is $0.015, tts-1-hd is $0.030
-    price_per_1k = 0.030 if "hd" in model.lower() else 0.015
-    estimated_cost_usd = (char_count / 1000.0) * price_per_1k if not cache_hit else 0.0
+    estimated_cost_usd = 0.0 if cache_hit else estimate_cost_usd(model, char_count, audio_bytes)
 
-    entry: Dict[str, Any] = {
-        "timestamp": datetime.utcnow().isoformat() + "Z",
+    entry: dict[str, Any] = {
+        "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "char_count": char_count,
         "word_count": word_count,
         "estimated_tokens": estimated_tokens,

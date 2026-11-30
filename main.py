@@ -1,11 +1,13 @@
 """Application entry point validating environment configuration and bootstrapping background services."""
 
-import sys
+import ctypes
 import os
 import signal
-import ctypes
+import sys
+import threading
 import tkinter as tk
 from tkinter import messagebox
+
 from dotenv import load_dotenv
 
 # Check for PYTHONDONTWRITEBYTECODE in environment or .env before runtime
@@ -17,7 +19,7 @@ from services.clipboard_monitor import ClipboardMonitor
 from services.openai_tts import OpenAITTSService
 from ui.tray_icon import SystemTrayApp
 from utils.config_loader import load_config
-from utils.logger import setup_logging, get_logger
+from utils.logger import setup_logging
 from workers.pipeline import PipelineManager
 
 _SINGLE_INSTANCE_MUTEX_NAME = "Global\\AIListenerSingleInstanceMutex"
@@ -40,8 +42,8 @@ def show_error_notification(title: str, message: str) -> None:
         messagebox.showerror(title, message, parent=root)
         root.update_idletasks()
         root.destroy()
-    except Exception:
-        pass
+    except tk.TclError as e:
+        print(f"{title}: {message} (dialog unavailable: {e})", file=sys.stderr)
 
 def main() -> None:
     """Bootstraps application, validates API access, starts background workers, and launches UI."""
@@ -70,18 +72,35 @@ def main() -> None:
 
     # Construction is cheap and local; .start() (workers/network) is deferred until the tray icon is visible
     pipeline = PipelineManager(config=config, tts_service=tts_service)
+    shutdown_lock = threading.Lock()
+    shutdown_done = threading.Event()
+
+    def stop_services(reason: str) -> None:
+        """Stops every background service once, whichever path asks first, and flushes the logs."""
+        with shutdown_lock:
+            if shutdown_done.is_set():
+                return
+            logger.info(f"Shutting down AI Listener ({reason})...")
+            clipboard_monitor.stop()
+            pipeline.stop()
+            logger.info("AI Listener shutdown complete.")
+            for handler in logger.handlers:
+                handler.flush()
+            shutdown_done.set()
+
+    def on_session_end() -> None:
+        """Windows is shutting down, restarting or signing out; it ends the process once this returns."""
+        stop_services("Windows session ending")
+
     clipboard_monitor = ClipboardMonitor(
         on_text_copied=pipeline.process_new_clipboard_text,
         min_length=config.min_text_length,
-        poll_interval=1.0
+        on_session_end=on_session_end,
     )
 
     def shutdown() -> None:
         """Handles clean application shutdown across all background services."""
-        logger.info("Shutting down AI Listener application...")
-        clipboard_monitor.stop()
-        pipeline.stop()
-        logger.info("AI Listener shutdown complete.")
+        stop_services("exit requested")
         sys.exit(0)
 
     # Attach signal handler for graceful CLI termination

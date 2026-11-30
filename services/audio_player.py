@@ -1,10 +1,14 @@
 """Cross-platform audio player service utilizing Pygame mixer for playback and controls."""
 
-import time
 import threading
 from pathlib import Path
+
 import pygame
+
 from utils.logger import get_logger
+
+# How often playback checks whether the track has ended; a stop request wakes it immediately.
+PLAYBACK_CHECK_SECONDS = 0.1
 
 class AudioPlayer:
     """Manages audio playback, queue processing state, and pause/resume/stop controls."""
@@ -14,20 +18,20 @@ class AudioPlayer:
         self.logger = get_logger()
         self._lock = threading.Lock()
         self._is_paused = False
-        self._is_stopped = False
+        self._stop_event = threading.Event()
         self._current_file: Path | None = None
-        
+
         try:
             pygame.mixer.init()
             self.logger.info("Audio player initialized successfully with pygame.mixer.")
-        except Exception as e:
+        except pygame.error as e:
             self.logger.error(f"Failed to initialize audio mixer: {e}")
 
     def play_file(self, file_path: Path) -> bool:
         """Plays specified MP3 audio file and blocks until completed or interrupted."""
         with self._lock:
             self._is_paused = False
-            self._is_stopped = False
+            self._stop_event.clear()
             self._current_file = file_path
 
         if not file_path.exists():
@@ -40,13 +44,12 @@ class AudioPlayer:
             pygame.mixer.music.play()
 
             while pygame.mixer.music.get_busy() or self._is_paused:
-                if self._is_stopped:
+                if self._stop_event.wait(PLAYBACK_CHECK_SECONDS):
                     pygame.mixer.music.stop()
                     break
-                time.sleep(0.1)
 
-            return not self._is_stopped
-        except Exception as e:
+            return not self._stop_event.is_set()
+        except (pygame.error, OSError) as e:
             self.logger.error(f"Playback error for file {file_path.name}: {e}")
             return False
 
@@ -76,12 +79,12 @@ class AudioPlayer:
     def stop(self) -> None:
         """Stops current audio playback immediately."""
         with self._lock:
-            self._is_stopped = True
+            self._stop_event.set()
             self._is_paused = False
             try:
                 pygame.mixer.music.stop()
-            except Exception:
-                pass
+            except pygame.error as e:
+                self.logger.debug(f"Mixer stop skipped: {e}")
             self.logger.info("Audio playback stopped.")
 
     def is_playing(self) -> bool:

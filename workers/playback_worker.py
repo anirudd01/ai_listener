@@ -2,10 +2,12 @@
 
 import queue
 import threading
-from typing import Callable, Optional
+from collections.abc import Callable
+
 from services.audio_player import AudioPlayer
-from workers.tts_worker import AudioTask
 from utils.logger import get_logger
+from workers.tts_worker import AudioTask
+
 
 class PlaybackWorker:
     """Consumer worker processing audio playback queue sequentially."""
@@ -14,7 +16,7 @@ class PlaybackWorker:
         self,
         audio_queue: queue.Queue,
         audio_player: AudioPlayer,
-        on_playback_complete: Optional[Callable[[str], None]] = None
+        on_playback_complete: Callable[[str], None] | None = None
     ):
         """Initializes playback queue, audio player service, and completion callback."""
         self.audio_queue = audio_queue
@@ -23,8 +25,8 @@ class PlaybackWorker:
         self.logger = get_logger()
 
         self._running = False
-        self._thread: Optional[threading.Thread] = None
-        self._current_doc_id: Optional[str] = None
+        self._thread: threading.Thread | None = None
+        self._current_doc_id: str | None = None
         self._skip_requested = False
 
     def start(self) -> None:
@@ -39,6 +41,7 @@ class PlaybackWorker:
     def stop(self) -> None:
         """Stops background playback worker thread."""
         self._running = False
+        self.audio_queue.put(None)  # wake the worker so it exits now
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
         self.logger.info("Audio Playback Worker stopped.")
@@ -51,10 +54,10 @@ class PlaybackWorker:
     def _run(self) -> None:
         """Main loop consuming audio tasks and executing playback."""
         while self._running:
-            try:
-                task: AudioTask = self.audio_queue.get(timeout=0.5)
-            except queue.Empty:
-                continue
+            task: AudioTask | None = self.audio_queue.get()  # blocks until work or the stop marker arrives
+            if task is None:
+                self.audio_queue.task_done()
+                break
 
             # Check if this document was skipped
             if self._skip_requested and task.doc_id == self._current_doc_id:
