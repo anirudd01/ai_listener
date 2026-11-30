@@ -4,7 +4,7 @@ import queue
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from services.cache_manager import CacheManager
+from services.audio_store import AudioStore
 from services.openai_tts import OpenAITTSService
 from utils.hashing import compute_cache_key
 from utils.logger import get_logger
@@ -34,20 +34,17 @@ class TTSWorker:
         text_queue: queue.Queue,
         audio_queue: queue.Queue,
         tts_service: OpenAITTSService,
-        cache_manager: CacheManager,
-        audio_dir: Path
+        audio_store: AudioStore
     ):
-        """Initializes queues, TTS service, cache manager, and output directory."""
+        """Initializes queues, TTS service, and the central audio store."""
         self.text_queue = text_queue
         self.audio_queue = audio_queue
         self.tts_service = tts_service
-        self.cache_manager = cache_manager
-        self.audio_dir = Path(audio_dir)
+        self.audio_store = audio_store
         self.logger = get_logger()
 
         self._running = False
         self._thread: threading.Thread | None = None
-        self.audio_dir.mkdir(parents=True, exist_ok=True)
 
     def start(self) -> None:
         """Starts worker thread for TTS generation."""
@@ -81,13 +78,17 @@ class TTSWorker:
                     self.tts_service.speed
                 )
 
-                cached_audio = self.cache_manager.get_cached_audio(cache_key)
-                if cached_audio:
-                    audio_path = cached_audio
-                else:
-                    temp_path = self.audio_dir / f"{task.doc_id}_chunk_{task.chunk_index}.mp3"
-                    generated_path = self.tts_service.generate_speech(task.text, temp_path)
-                    audio_path = self.cache_manager.save_to_cache(cache_key, generated_path)
+                info = {
+                    "text": task.text,
+                    "model": self.tts_service.model,
+                    "voice": self.tts_service.voice,
+                    "speed": self.tts_service.speed,
+                }
+                audio_path = self.audio_store.find(cache_key, info)
+                if audio_path is None:
+                    partial_path = self.audio_store.new_partial_path(cache_key)
+                    generated_path = self.tts_service.generate_speech(task.text, partial_path)
+                    audio_path = self.audio_store.commit(cache_key, generated_path, info)
 
                 audio_task = AudioTask(
                     doc_id=task.doc_id,

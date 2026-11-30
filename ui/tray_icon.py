@@ -2,8 +2,9 @@
 
 import threading
 from typing import Callable, Optional
-from PIL import Image, ImageDraw
 import pystray
+from PIL import Image
+from ui.icon_art import draw_waveform_icon
 from utils.logger import get_logger
 
 class SystemTrayApp:
@@ -36,18 +37,9 @@ class SystemTrayApp:
         self.icon: Optional[pystray.Icon] = None
         self._thread: Optional[threading.Thread] = None
 
-    def _create_icon_image(self, color="navy") -> Image.Image:
-        """Generates a dynamic 64x64 icon image for the system tray."""
-        image = Image.new("RGBA", (64, 64), color=(0, 0, 0, 0))
-        draw = ImageDraw.Draw(image)
-        # Outer circle
-        draw.ellipse((4, 4, 60, 60), fill=color)
-        # Soundwave / audio icon lines
-        draw.line((20, 32, 20, 32), fill="white", width=4)
-        draw.line((28, 20, 28, 44), fill="white", width=4)
-        draw.line((36, 14, 36, 50), fill="white", width=4)
-        draw.line((44, 24, 44, 40), fill="white", width=4)
-        return image
+    def _create_icon_image(self, paused: bool = False) -> Image.Image:
+        """Returns the 64x64 tray icon: coloured waveform when active, grey when paused."""
+        return draw_waveform_icon(64, paused=paused)
 
     def _toggle_monitoring(self, item=None) -> None:
         """Toggles clipboard monitoring state."""
@@ -55,8 +47,16 @@ class SystemTrayApp:
             self.on_pause_monitoring()
         else:
             self.on_resume_monitoring()
-        if self.icon:
-            self.icon.update_menu()
+        self._refresh_monitoring_state()
+
+    def _refresh_monitoring_state(self) -> None:
+        """Shows the monitoring state: coloured icon when active, grey icon and 'Paused' tooltip when paused."""
+        if not self.icon:
+            return
+        active = self.is_monitoring()
+        self.icon.icon = self._create_icon_image(paused=not active)
+        self.icon.title = "AI Listener - Active" if active else "AI Listener - Paused (not monitoring)"
+        self.icon.update_menu()
 
     def _build_menu(self) -> pystray.Menu:
         """Constructs system tray context menu items."""
@@ -95,7 +95,7 @@ class SystemTrayApp:
         """Starts system tray icon in a dedicated background thread."""
         self.icon = pystray.Icon(
             "AIListener",
-            icon=self._create_icon_image("navy"),
+            icon=self._create_icon_image(),
             title="AI Listener - Active",
             menu=self._build_menu()
         )
@@ -126,7 +126,7 @@ class SystemTrayApp:
         """
         self.icon = pystray.Icon(
             "AIListener",
-            icon=self._create_icon_image("navy"),
+            icon=self._create_icon_image(),
             title="AI Listener - Starting...",
             menu=self._build_menu()
         )

@@ -6,3 +6,12 @@
 */**.mp3
 
 .env
+
+logs/
+.vscode/
+
+audio_store/
+
+__pycache__/
+*.pyc
+.ruff_cache/

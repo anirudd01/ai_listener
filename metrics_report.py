@@ -23,6 +23,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", nargs="?", default="logs/metrics.log", help="metrics log file")
     parser.add_argument("--daily", action="store_true", help="also print a per-day breakdown")
+    parser.add_argument("--monthly", action="store_true", help="also print a per-month breakdown")
+    parser.add_argument("--by-model", action="store_true", help="also print a per-model breakdown")
     args = parser.parse_args()
 
     path = Path(args.path)
@@ -33,7 +35,10 @@ def main() -> None:
     total_cost = total_audio = total_wait = 0.0
     requests = chars = bad_lines = 0
     truncated = []
-    daily = defaultdict(lambda: [0, 0.0, 0.0])  # requests, cost, audio seconds
+    # Per group: requests, characters, cost, audio seconds
+    daily = defaultdict(lambda: [0, 0, 0.0, 0.0])
+    monthly = defaultdict(lambda: [0, 0, 0.0, 0.0])
+    by_model = defaultdict(lambda: [0, 0, 0.0, 0.0])
 
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
@@ -59,10 +64,12 @@ def main() -> None:
         if char_count and audio_bytes / char_count < MIN_BYTES_PER_CHAR_AT_1X / speed:
             truncated.append(entry)
 
-        day = daily[entry.get("timestamp", "")[:10]]
-        day[0] += 1
-        day[1] += cost
-        day[2] += audio_sec
+        timestamp = entry.get("timestamp", "")
+        for group in (daily[timestamp[:10]], monthly[timestamp[:7]], by_model[entry.get("model", "?")]):
+            group[0] += 1
+            group[1] += char_count
+            group[2] += cost
+            group[3] += audio_sec
 
     print(f"Metrics file        : {path}")
     print(f"TTS requests        : {requests}")
@@ -79,11 +86,22 @@ def main() -> None:
             print(f"  {e['timestamp']}  {e['char_count']} chars -> {e['audio_bytes']} bytes "
                   f"({e['audio_bytes'] / MP3_BYTES_PER_SEC:.1f}s audio, took {e['duration_sec']}s)")
 
+    if args.monthly:
+        print_breakdown("Month", monthly)
+    if args.by_model:
+        print_breakdown("Model", by_model)
     if args.daily:
-        print("\nDate         Requests     Cost      Audio")
-        for date in sorted(daily):
-            n, cost, sec = daily[date]
-            print(f"{date}   {n:>8}   ${cost:>7.4f}   {format_seconds(sec):>10}")
+        print_breakdown("Date", daily)
+
+
+def print_breakdown(label: str, groups: dict) -> None:
+    """Prints requests, characters, cost, audio length and cost per audio minute for each group."""
+    width = max(len(label), *(len(k) for k in groups))
+    print(f"\n{label:<{width}}   Requests   Characters      Cost        Audio   $/audio-min")
+    for key in sorted(groups):
+        n, chars, cost, sec = groups[key]
+        per_min = cost / (sec / 60) if sec else 0.0
+        print(f"{key:<{width}}   {n:>8}   {chars:>10,}   ${cost:>7.2f}   {format_seconds(sec):>10}   ${per_min:>9.4f}")
 
 if __name__ == "__main__":
     main()

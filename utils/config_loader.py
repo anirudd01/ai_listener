@@ -15,8 +15,7 @@ class Config:
     min_text_length: int = 50
     chunk_size: int = 3000
     enable_cache: bool = True
-    cache_dir: Path = Path("cache")
-    audio_dir: Path = Path("audio")
+    audio_store_dir: Path = Path("audio_store")
     log_dir: Path = Path("logs")
 
 def load_config() -> Config:
@@ -44,13 +43,11 @@ def load_config() -> Config:
 
     enable_cache = os.getenv("ENABLE_CACHE", "true").lower() in ("true", "1", "yes")
 
-    cache_dir = Path(os.getenv("CACHE_DIR", "cache"))
-    audio_dir = Path(os.getenv("AUDIO_DIR", "audio"))
+    audio_store_dir = Path(os.getenv("AUDIO_STORE_DIR", "audio_store"))
     log_dir = Path(os.getenv("LOG_DIR", "logs"))
 
     # Ensure required directories exist
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    audio_dir.mkdir(parents=True, exist_ok=True)
+    audio_store_dir.mkdir(parents=True, exist_ok=True)
     log_dir.mkdir(parents=True, exist_ok=True)
 
     return Config(
@@ -61,7 +58,6 @@ def load_config() -> Config:
         min_text_length=min_length,
         chunk_size=chunk_size,
         enable_cache=enable_cache,
-        cache_dir=cache_dir,
-        audio_dir=audio_dir,
+        audio_store_dir=audio_store_dir,
         log_dir=log_dir
     )
