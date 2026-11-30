@@ -20,12 +20,12 @@ It acts like an **audiobook reader for AI-generated content**, allowing you to p
 
 ## 🏗️ Architecture Overview
 
-```
+```text
 Copy Text (Ctrl+A + Ctrl+C)
           │
           ▼
 ┌─────────────────────────┐
-│   Clipboard Monitor     │ ──(Filter duplicates & length < 50)
+│   Clipboard Monitor     │ ──(Every copy, even of the same text; length < 50 skipped)
 └────────────┬────────────┘
              │
              ▼
@@ -43,7 +43,7 @@ Copy Text (Ctrl+A + Ctrl+C)
              │
              ▼
 ┌─────────────────────────┐
-│     Worker A: TTS       │ ──(Check cache / Call OpenAI API)
+│     Worker A: TTS       │ ──(Check audio store / Call OpenAI API)
 └────────────┬────────────┘
              │
              ▼
@@ -54,6 +54,13 @@ Copy Text (Ctrl+A + Ctrl+C)
 │   Worker B: Playback    │ ──(Stream MP3 audio via Pygame)
 └─────────────────────────┘
 ```
+
+### Copying, replay and the audio store
+
+- Every copy is read aloud, including copying the same text again. A re-copy of identical text within 3 seconds counts as one copy (a double Ctrl+C).
+- Copies are queued and played in order; a new copy never interrupts the document that is playing.
+- Audio lives in one folder, `audio_store/`: `<key>.mp3` plus `<key>.json` (text, model, voice, speed, size, created, last used, use count). The key is a SHA-256 of chunk text, model, voice and speed, so re-copied text plays from the store without calling the API.
+- While monitoring is paused, the tray icon turns grey and its tooltip says "Paused".
 
 ---
 
@@ -100,8 +107,7 @@ Copy Text (Ctrl+A + Ctrl+C)
    # Prevent Python bytecode compilation (.pyc / __pycache__)
    PYTHONDONTWRITEBYTECODE=1
 
-   CACHE_DIR="cache"
-   AUDIO_DIR="audio"
+   AUDIO_STORE_DIR="audio_store"
    LOG_DIR="logs"
    ```
 
@@ -111,13 +117,15 @@ Copy Text (Ctrl+A + Ctrl+C)
    python main.py
    ```
 
+   For day-to-day use, double-click `Start AI Listener.vbs` (it runs `.venv\Scripts\pythonw.exe main.py` with no console window). To get a desktop shortcut, right-click the `.vbs` file, choose **Send to → Desktop (create shortcut)**, then in the shortcut's **Properties → Change Icon** pick `assets\ai-listener.ico`.
+
 ---
 
 ## 🎛️ System Tray Options
 
 When running, AI Listener operates quietly in your system tray (supporting both **left-click** and **right-click**):
 
-- ⏸️ **Pause / Resume Monitoring**: Temporarily disable clipboard detection.
+- ⏸️ **Pause / Resume Monitoring**: Temporarily disable clipboard detection. While paused the tray icon (an orange-to-pink waveform) turns grey and the tooltip says "Paused".
 - ⏯️ **Pause Audio / Resume Audio**: Pause or unpause playback.
 - ─── *(Line Divider)* ───
 - ⏭️ **Skip Current Document**: Instantly stop current document audio and move to next.
@@ -154,39 +162,58 @@ AI Listener maintains two log files inside `logs/`:
    - `cache_hit` status
    - `estimated_cost_usd`
 
-You can feed `logs/metrics.log` directly into an LLM or analysis tool to calculate exact character counts, token usage, API costs, or credit consumption.
+Only fresh OpenAI generations are logged; audio replayed from the store makes no API call and no entry.
+
+Summarise usage with the bundled report (totals, plus optional breakdowns; it also flags truncated responses):
+
+```bash
+python metrics_report.py                         # totals: requests, characters, estimated spend, audio length
+python metrics_report.py --monthly --by-model    # per month and per model, with cost per audio minute
+python metrics_report.py --daily                 # per day
+```
+
+`estimated_cost_usd` is the app's own estimate, not an OpenAI invoice.
 
 ---
 
 ## 📁 Project Structure
 
-```
+```text
 AI_listener/
 ├── main.py                   # Application entry point & startup validation
+├── metrics_report.py         # Usage and cost summary from logs/metrics.log
+├── Start AI Listener.vbs     # Silent launcher (desktop shortcut target)
+├── CLAUDE.md                 # Notes for AI coding assistants
 ├── test_app.py               # Standalone test suite for notifications & services
 ├── .env                      # Environment variables & secrets (ignored)
 ├── .env.example              # Configuration template
 ├── requirements.txt          # Dependencies list
 ├── README.md                 # Project documentation
 │
+├── assets/
+│   ├── ai-listener.ico       # Desktop shortcut icon (from icon-desktop.svg)
+│   ├── icon-desktop.svg      # Clipboard + sound waves
+│   └── icon-tray.svg         # Waveform; reference for ui/icon_art.py
+│
 ├── services/
 │   ├── clipboard_monitor.py  # Background clipboard polling
 │   ├── text_cleaner.py       # Markdown & AI text preprocessor
 │   ├── chunker.py            # Sentence-boundary text splitter
-│   ├── cache_manager.py      # Disk audio caching
+│   ├── audio_store.py        # Central audio store (one mp3 + JSON per hash key)
 │   ├── openai_tts.py         # OpenAI TTS API integration & key validation
 │   └── audio_player.py       # Pygame audio player & state controls
 │
 ├── workers/
-│   ├── tts_worker.py         # Worker A: TTS generation & caching
+│   ├── tts_worker.py         # Worker A: TTS generation & audio store lookup
 │   ├── playback_worker.py    # Worker B: Sequential audio playback
 │   └── pipeline.py           # Pipeline manager orchestrating streaming
 │
 ├── ui/
-│   └── tray_icon.py          # System tray icon & context menu interface
+│   ├── tray_icon.py          # System tray icon & context menu interface
+│   └── icon_art.py           # Draws the tray icon (active and greyed-out paused)
 │
 └── utils/
     ├── config_loader.py      # Environment configuration dataclass
     ├── logger.py             # Structured logger & metrics collector
-    └── hashing.py            # SHA-256 duplicate & cache key generator
+    └── hashing.py            # SHA-256 cache key generator
 ```

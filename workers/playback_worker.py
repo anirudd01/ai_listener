@@ -64,11 +64,11 @@ class PlaybackWorker:
                 self._current_doc_id = task.doc_id
                 self._skip_requested = False
 
-            self.logger.info(f"Playing chunk {task.chunk_index + 1}/{task.total_chunks} for doc {task.doc_id[:8]}...")
+            self.logger.info(f"Playing chunk {task.chunk_index + 1}/{task.total_chunks} for doc {task.doc_id}...")
             success = self.audio_player.play_file(task.audio_path)
 
             if success and task.chunk_index + 1 == task.total_chunks:
-                self.logger.info(f"Finished playback for document {task.doc_id[:8]}.")
+                self.logger.info(f"Finished playback for document {task.doc_id}.")
                 if self.on_playback_complete:
                     self.on_playback_complete(task.doc_id)
 

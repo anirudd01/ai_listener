@@ -1,14 +1,33 @@
-"""Background clipboard monitor service detecting new text content with duplicate filtering."""
+"""Background clipboard monitor service detecting copy events, including re-copies of the same text."""
 
-import time
+import ctypes
 import threading
-from typing import Callable, Optional
+import time
+from collections.abc import Callable
+
 import pyperclip
-from utils.hashing import compute_text_hash
+
 from utils.logger import get_logger
 
+# A re-copy of identical text within this window is treated as one copy (e.g. a double Ctrl+C
+# or an app that writes the clipboard twice). After it, a re-copy replays the text.
+REPEAT_COPY_DEBOUNCE_SECONDS = 3.0
+
+
+def _clipboard_sequence_number() -> int:
+    """Returns the Windows clipboard sequence number, or 0 when it is unavailable.
+
+    The number increases on every clipboard write, even when the same text is copied again,
+    and reading it does not open the clipboard.
+    """
+    try:
+        return int(ctypes.windll.user32.GetClipboardSequenceNumber())
+    except (AttributeError, OSError):
+        return 0
+
+
 class ClipboardMonitor:
-    """Monitors system clipboard for new text content and triggers processing callbacks."""
+    """Monitors system clipboard for copy events and triggers processing callbacks."""
 
     def __init__(
         self,
@@ -24,9 +43,11 @@ class ClipboardMonitor:
 
         self._running = False
         self._monitoring_active = True
-        self._thread: Optional[threading.Thread] = None
-        self._recent_hashes: set[str] = set()
+        self._thread: threading.Thread | None = None
+        self._last_sequence: int | None = None
         self._last_content: str = ""
+        self._last_accepted_text: str = ""
+        self._last_accepted_at: float = 0.0
 
     def start(self) -> None:
         """Starts background clipboard polling thread."""
@@ -59,31 +80,46 @@ class ClipboardMonitor:
         return self._monitoring_active
 
     def _poll_loop(self) -> None:
-        """Internal polling thread loop fetching and inspecting clipboard contents."""
+        """Internal polling thread loop detecting copy events."""
         while self._running:
             if self._monitoring_active:
                 try:
-                    text = pyperclip.paste()
-                    if text and text != self._last_content:
-                        self._last_content = text
-                        text_clean = text.strip()
-                        
-                        # Filter out empty or text shorter than minimum configured length
-                        if len(text_clean) >= self.min_length:
-                            text_hash = compute_text_hash(text_clean)
-                            if text_hash not in self._recent_hashes:
-                                self._recent_hashes.add(text_hash)
-                                # Cap recent hashes set size to prevent unbounded memory growth
-                                if len(self._recent_hashes) > 100:
-                                    self._recent_hashes.pop()
-
-                                self.logger.info(f"New valid clipboard content detected ({len(text_clean)} chars).")
-                                self.on_text_copied(text_clean)
-                            else:
-                                self.logger.info("Ignored duplicate clipboard content.")
-                        else:
-                            self.logger.info(f"Ignored short content ({len(text_clean)} < {self.min_length} chars).")
+                    self._poll_once()
                 except Exception as e:
                     self.logger.error(f"Error accessing clipboard: {e}")
-
             time.sleep(self.poll_interval)
+
+    def _poll_once(self) -> None:
+        """Checks the clipboard once and forwards a copy event when one happened."""
+        sequence = _clipboard_sequence_number()
+        if sequence and sequence == self._last_sequence:
+            return  # Nothing was copied since the last successful read.
+
+        text = pyperclip.paste()  # Raises when the clipboard cannot be opened; retried next poll.
+        self._last_sequence = sequence
+
+        # Without a sequence number, fall back to detecting changed text only.
+        if not sequence and (not text or text == self._last_content):
+            return
+        self._last_content = text
+
+        text_clean = (text or "").strip()
+        if not text_clean:
+            return  # Non-text copy (image, files) or empty clipboard.
+        if len(text_clean) < self.min_length:
+            self.logger.info(f"Ignored short content ({len(text_clean)} < {self.min_length} chars).")
+            return
+
+        now = time.monotonic()
+        is_repeat = text_clean == self._last_accepted_text
+        if is_repeat and now - self._last_accepted_at < REPEAT_COPY_DEBOUNCE_SECONDS:
+            self.logger.info("Ignored repeat copy within the debounce window.")
+            return
+
+        self._last_accepted_text = text_clean
+        self._last_accepted_at = now
+        if is_repeat:
+            self.logger.info(f"Same text copied again ({len(text_clean)} chars); replaying.")
+        else:
+            self.logger.info(f"New valid clipboard content detected ({len(text_clean)} chars).")
+        self.on_text_copied(text_clean)

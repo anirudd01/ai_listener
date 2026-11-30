@@ -4,7 +4,7 @@ import queue
 import time
 from typing import Optional
 from services.audio_player import AudioPlayer
-from services.cache_manager import CacheManager
+from services.audio_store import AudioStore
 from services.chunker import TextChunker
 from services.openai_tts import OpenAITTSService
 from services.text_cleaner import TextCleaner
@@ -25,7 +25,7 @@ class PipelineManager:
 
         self.cleaner = TextCleaner()
         self.chunker = TextChunker(chunk_size=config.chunk_size)
-        self.cache_manager = CacheManager(cache_dir=config.cache_dir, enabled=config.enable_cache)
+        self.audio_store = AudioStore(store_dir=config.audio_store_dir, enabled=config.enable_cache)
         self.audio_player = AudioPlayer()
 
         self.text_queue: queue.Queue = queue.Queue()
@@ -35,8 +35,7 @@ class PipelineManager:
             text_queue=self.text_queue,
             audio_queue=self.audio_queue,
             tts_service=self.tts_service,
-            cache_manager=self.cache_manager,
-            audio_dir=config.audio_dir
+            audio_store=self.audio_store
         )
 
         self.playback_worker = PlaybackWorker(
@@ -75,7 +74,7 @@ class PipelineManager:
         self._last_cleaned_text = cleaned_text
         self._current_doc_id = doc_id
 
-        self.logger.info(f"Queuing document {doc_id[:12]} ({len(cleaned_text)} chars, {len(chunks)} chunks)...")
+        self.logger.info(f"Queuing document {doc_id} ({len(cleaned_text)} chars, {len(chunks)} chunks)...")
 
         for idx, chunk in enumerate(chunks):
             task = TextTask(
