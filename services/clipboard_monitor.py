@@ -13,6 +13,7 @@ from ctypes import wintypes
 
 import pyperclip
 
+from services.speech_filters import describe_path_copy
 from utils.logger import get_logger
 
 # A re-copy of identical text within this window counts as one copy (a double Ctrl+C).
@@ -77,7 +78,7 @@ class CopyFilter:
             and now - previous[1] < self.restore_window_seconds
         ):
             return False, "clipboard restored to its previous text by another app"
-        if len(current) < self.min_length:
+        if len(current) < self.min_length and describe_path_copy(current) is None:
             return False, f"short content ({len(current)} < {self.min_length} chars)"
 
         is_repeat = current == self._last_accepted_text

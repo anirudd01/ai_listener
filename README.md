@@ -9,7 +9,7 @@ It acts like an **audiobook reader for AI-generated content**, allowing you to p
 ## 🌟 Key Features
 
 - 🎧 **Automatic Background Listening**: Continuously monitors the system clipboard; no manual button pressing required.
-- 🧹 **AI-Optimized Preprocessing Pipeline**: Strips code fences, markdown headers, raw URLs, tables, HTML tags, and non-speech symbols while preserving clean natural speech flow.
+- 🧹 **AI-Optimized Preprocessing Pipeline**: Strips code fences, markdown headers, raw URLs, tables, HTML tags, and non-speech symbols while preserving clean natural speech flow. A copied Windows path is read as just its last folder, or "folder, file name". API keys, hashes (plain or hyphenated) and JWTs inside a paragraph are left out; the rest of the paragraph is read.
 - ⚡ **Producer-Consumer Audio Streaming**: Chunks long documents into sentence-boundary-aware segments and begins audio playback for Chunk 1 immediately while Chunk 2 synthesizes in the background.
 - 💾 **Smart Disk Caching**: Computes SHA-256 hashes based on text, model, voice, and playback speed to eliminate redundant OpenAI API calls.
 - ⏸️ **System Tray Controls**: Minimal tray icon supporting Monitoring Toggle (Active/Paused), Pause Audio, Resume Audio, Skip Document, Replay Document, Stop Audio, and Exit.
@@ -148,12 +148,6 @@ python -m unittest discover -s tests -t . -v
 
 They cover the copy filter (re-copy replay, double Ctrl+C, Wispr Flow-style clipboard restores), the event-driven clipboard listener against the real Windows clipboard (restored afterwards; skipped while the PC is locked), Windows session-end handling, the audio store and queue order, prompt shutdown, the tray icon colours, and pricing. Test logs go to a temporary folder, never to `logs/`. The tests' clipboard writes carry a private marker format (`AIListener.IgnoreThisCopy`), so an AI Listener running on the same PC stays silent while they run. `pytest tests` works too if pytest is installed in the venv.
 
-For a manual check of the notification dialogs, text cleaner and chunker:
-
-```bash
-python test_app.py
-```
-
 ---
 
 ## 📊 Usage & Metrics Tracking
@@ -194,7 +188,6 @@ AI_listener/
 ├── metrics_report.py         # Usage and cost summary from logs/metrics.log
 ├── Start AI Listener.vbs     # Silent launcher (desktop shortcut target)
 ├── CLAUDE.md                 # Notes for AI coding assistants
-├── test_app.py               # Manual check: notification dialogs, cleaner, chunker
 ├── tests/                    # Automated tests (python -m unittest discover -s tests -t .)
 ├── .env                      # Environment variables & secrets (ignored)
 ├── .env.example              # Configuration template
@@ -209,6 +202,7 @@ AI_listener/
 ├── services/
 │   ├── clipboard_monitor.py  # Event-driven clipboard listener & copy filter
 │   ├── text_cleaner.py       # Markdown & AI text preprocessor
+│   ├── speech_filters.py     # Short spoken paths; drops keys, hashes and JWTs
 │   ├── chunker.py            # Sentence-boundary text splitter
 │   ├── audio_store.py        # Central audio store (one mp3 + JSON per hash key)
 │   ├── openai_tts.py         # OpenAI TTS API integration & key validation
