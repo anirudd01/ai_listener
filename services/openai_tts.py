@@ -11,7 +11,8 @@ from utils.logger import get_logger, log_metrics
 # Healthy 128 kbps MP3 output is ~1000 bytes per input char at speed 1.0; a stalled stream yields far less
 MIN_BYTES_PER_CHAR_AT_1X = 150
 # A healthy stream never pauses more than a couple of seconds; fail fast instead of waiting minutes on a stall
-READ_TIMEOUT_SEC = 60
+# (logs 2026-11-30 to 12-13: healthy requests finish in ~3 s; every stall ran to the full timeout).
+READ_TIMEOUT_SEC = 15
 MAX_ATTEMPTS = 2
 
 class IncompleteAudioError(Exception):

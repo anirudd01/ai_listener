@@ -11,7 +11,6 @@ Flow: clipboard monitor → text cleaner → chunker → text queue → TTS work
 
 - Python 3.12 in `.venv` (Windows). Run: `.venv\Scripts\python main.py`, or `Start AI Listener.vbs` for the silent launcher.
 - Tests: `.venv\Scripts\python -m unittest discover -s tests -t .` (standard-library unittest, no extra dependency). The live clipboard tests use the real Windows clipboard (restored afterwards) and skip themselves while the PC is locked. Tests log to a temp folder, never to `logs/`. Test writes go through `tests/clipboard_helpers.copy_marked`, which adds the `AIListener.IgnoreThisCopy` format; the real app ignores marked writes (`honor_ignore_marker`), so never use plain `pyperclip.copy` in tests. pytest is installed in the venv only (not in requirements).
-- `test_app.py` is a manual check that opens blocking Tk dialogs; don't run it unattended.
 - Lint with Ruff from the venv: `.venv\Scripts\ruff check . --exclude tracker`. The repo is lint-clean; keep it that way. Intentional catch-all handlers carry `# noqa: BLE001` with a reason.
 - Usage analytics: `python metrics_report.py --monthly --by-model` (or `--daily`).
 
@@ -25,6 +24,7 @@ Flow: clipboard monitor → text cleaner → chunker → text queue → TTS work
 - **Paused monitoring is visible**: the tray icon (drawn in `ui/icon_art.py`) turns grey and the tooltip says "Paused".
 - **One audio store, no duplicates**: `audio_store/<key>.mp3` plus `<key>.json` metadata. Key = SHA-256 of chunk text, model, voice and speed (`utils/hashing.py`). Audio is generated into `<key>.<id>.part` and renamed into place; leftover `.part` files are deleted at startup. Changing model, voice or speed changes keys, so old audio is not reused.
 - Clipboard read errors are logged every time; a failed read is retried a few times on a timer. A read that comes back empty, or during which the clipboard changed again, is treated as caught mid-write and re-checked 50 ms later instead of being marked handled. Logs are not rotated or capped by choice.
+- **Paths and secrets are not read in full** (`services/speech_filters.py`): a copy that is only Windows paths is read as the last folder, or "folder, file" (and is exempt from the minimum length); paths inside prose are shortened the same way. API keys, hex hashes (plain, hyphen- or colon-separated), JWTs and random-looking tokens are removed from the spoken text; never log the removed values.
 - Cost estimates come from `utils/pricing.py` (rates and sources in its docstring); `metrics_report.py` shows logged and recalculated spend.
 
 ## Settings and secrets

@@ -2,6 +2,9 @@
 
 import re
 
+from services.speech_filters import remove_secrets, shorten_inline_paths
+from utils.logger import get_logger
+
 
 class TextCleaner:
     """Preprocesses and cleans raw markdown or AI output for speech synthesis."""
@@ -27,6 +30,14 @@ class TextCleaner:
         # Standalone URLs: <http...> or http://... -> "link available"
         text = re.sub(r"<https?://[^\s>]+>", "link available.", text)
         text = re.sub(r"(?<!\()https?://[^\s\)]+", "link available.", text)
+
+        # 4b. Windows paths -> only "folder, file.ext" or the last folder
+        text = shorten_inline_paths(text)
+
+        # 4c. Leave out API keys, hashes and JWTs (values are never logged)
+        text, removed = remove_secrets(text)
+        if removed:
+            get_logger().info(f"Left out {removed} key, hash or token value(s) from the spoken text.")
 
         # 5. Clean markdown headers (# Header -> Header.)
         text = re.sub(r"^#{1,6}\s*(.+)$", r"\1.", text, flags=re.MULTILINE)

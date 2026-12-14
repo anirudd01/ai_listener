@@ -7,6 +7,7 @@ from services.audio_player import AudioPlayer
 from services.audio_store import AudioStore
 from services.chunker import TextChunker
 from services.openai_tts import OpenAITTSService
+from services.speech_filters import describe_path_copy
 from services.text_cleaner import TextCleaner
 from utils.config_loader import Config
 from utils.hashing import compute_text_hash
@@ -63,8 +64,14 @@ class PipelineManager:
 
     def process_new_clipboard_text(self, raw_text: str) -> None:
         """Cleans, chunks, and queues new copied text for streaming TTS generation and playback."""
-        cleaned_text = self.cleaner.clean(raw_text)
-        if not cleaned_text or len(cleaned_text) < self.config.min_text_length:
+        path_speech = describe_path_copy(raw_text)
+        if path_speech:
+            # A copied Windows path: say only the last folder, or "folder, file". Short on purpose.
+            self.logger.info("Copied text is a Windows path; reading only its last part.")
+            cleaned_text = path_speech
+        else:
+            cleaned_text = self.cleaner.clean(raw_text)
+        if not cleaned_text or (not path_speech and len(cleaned_text) < self.config.min_text_length):
             self.logger.info("Cleaned text is too short or empty; skipping synthesis.")
             return
 
