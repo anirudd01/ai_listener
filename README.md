@@ -140,7 +140,7 @@ When running, AI Listener operates quietly in your system tray.
 - ⏹️ **Stop Audio**: Immediately clear all pending playback queues and stop audio.
 - ❌ **Exit**: Cleanly shut down background workers and exit without errors.
 
-**Stuck playback:** if a clip is still "playing" 5 seconds after its own length (pauses not counted), the sound system has stopped moving, usually after the Windows sound output changed. AI Listener logs a warning in `logs/app.log` and shows a small notice at the bottom right for 5 seconds; restart the app to clear it. Automatic recovery (restart the sound system and replay the clip) is written but switched off (`AUTO_RECOVER_STALLED_PLAYBACK` in `services/audio_player.py`).
+**Stuck playback:** if a clip is still "playing" 5 seconds after its own length (pauses not counted), the sound system has stopped moving, usually after the Windows sound output changed. AI Listener logs a warning in `logs/app.log` and shows a small notice at the bottom right for 5 seconds; restart the app to clear it. Switching the Windows sound output to another device and back also clears it. Automatic recovery is written but switched off (`AUTO_RECOVER_STALLED_PLAYBACK` in `services/audio_player.py`): when on, it reopens the default output and replays the clip, then tries each other output in turn and stays on the first that works until the app restarts.
 
 ---
 
