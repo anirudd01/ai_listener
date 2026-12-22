@@ -2,6 +2,8 @@
 
 import queue
 import time
+from collections.abc import Callable
+from typing import Any
 
 from services.audio_player import AudioPlayer
 from services.audio_store import AudioStore
@@ -106,23 +108,22 @@ class PipelineManager:
         self.audio_player.toggle_pause()
 
     def skip_current_document(self) -> None:
-        """Skips current document playback and clears queued chunks for this document."""
-        self.logger.info("Skipping current document...")
-        self.playback_worker.skip_current_document()
-        # Drain text queue for matching tasks
-        with self.text_queue.mutex:
-            self.text_queue.queue.clear()
-        with self.audio_queue.mutex:
-            self.audio_queue.queue.clear()
+        """Skips the document being played; documents queued after it still play, in copy order."""
+        doc_id = self.playback_worker.skip_current_document()
+        if doc_id is None:
+            self.logger.info("Skip pressed, but nothing is playing.")
+            return
+        dropped = _drop_document(self.text_queue, doc_id) + _drop_document(self.audio_queue, doc_id)
+        self.logger.info(f"Skipped document {doc_id} ({dropped} later chunks dropped); the rest of the queue continues.")
 
     def stop_everything(self) -> None:
         """Clears all pending tasks and stops audio playback immediately."""
         self.logger.info("Stopping all audio generation and playback...")
+        # Empty the queues before stopping the player: once stopped, the playback worker takes the
+        # next waiting clip straight away, so clearing afterwards let one more clip play.
+        _drop_tasks(self.text_queue, lambda _task: True)
+        _drop_tasks(self.audio_queue, lambda _task: True)
         self.audio_player.stop()
-        with self.text_queue.mutex:
-            self.text_queue.queue.clear()
-        with self.audio_queue.mutex:
-            self.audio_queue.queue.clear()
 
     def replay_current_document(self) -> None:
         """Replays the most recently processed text document."""
@@ -132,3 +133,23 @@ class PipelineManager:
             self.process_new_clipboard_text(self._last_raw_text)
         else:
             self.logger.info("No active document available to replay.")
+
+
+def _drop_document(work_queue: queue.Queue, doc_id: str) -> int:
+    """Removes one document's waiting tasks from a queue, keeping the order of the rest; returns how many."""
+    return _drop_tasks(work_queue, lambda task: task.doc_id == doc_id)
+
+
+def _drop_tasks(work_queue: queue.Queue, should_drop: Callable[[Any], bool]) -> int:
+    """Removes waiting tasks that match, keeping order and worker stop markers; returns how many."""
+    with work_queue.mutex:
+        kept = [t for t in work_queue.queue if t is None or not should_drop(t)]  # None is a worker stop marker
+        dropped = len(work_queue.queue) - len(kept)
+        work_queue.queue.clear()
+        work_queue.queue.extend(kept)
+        if dropped:
+            work_queue.unfinished_tasks -= dropped
+            if work_queue.unfinished_tasks <= 0:
+                work_queue.unfinished_tasks = 0
+                work_queue.all_tasks_done.notify_all()
+    return dropped

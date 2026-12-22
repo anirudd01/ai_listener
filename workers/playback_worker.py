@@ -26,8 +26,10 @@ class PlaybackWorker:
 
         self._running = False
         self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
         self._current_doc_id: str | None = None
-        self._skip_requested = False
+        self._current_doc_done = True  # the current document's last chunk has been reached
+        self._skipped_doc_id: str | None = None
 
     def start(self) -> None:
         """Starts background thread for audio playback."""
@@ -46,10 +48,14 @@ class PlaybackWorker:
             self._thread.join(timeout=2.0)
         self.logger.info("Audio Playback Worker stopped.")
 
-    def skip_current_document(self) -> None:
-        """Flags current document to skip and stops currently playing chunk."""
-        self._skip_requested = True
-        self.audio_player.stop()
+    def skip_current_document(self) -> str | None:
+        """Stops the document being played and drops its later chunks; returns its id, or None if none is playing."""
+        with self._lock:
+            doc_id = None if self._current_doc_done else self._current_doc_id
+            self._skipped_doc_id = doc_id
+        if doc_id is not None:
+            self.audio_player.stop()
+        return doc_id
 
     def _run(self) -> None:
         """Main loop consuming audio tasks and executing playback."""
@@ -59,18 +65,29 @@ class PlaybackWorker:
                 self.audio_queue.task_done()
                 break
 
-            # Check if this document was skipped
-            if self._skip_requested and task.doc_id == self._current_doc_id:
+            last_chunk = task.chunk_index + 1 == task.total_chunks
+            with self._lock:
+                if task.doc_id == self._skipped_doc_id:
+                    # A chunk of the skipped document that was still being synthesized when Skip was pressed.
+                    skipped = True
+                else:
+                    skipped = False
+                    if task.doc_id != self._current_doc_id:
+                        self._current_doc_id = task.doc_id
+                        self._skipped_doc_id = None
+                    self._current_doc_done = False
+            if skipped:
                 self.audio_queue.task_done()
                 continue
-            elif task.doc_id != self._current_doc_id:
-                self._current_doc_id = task.doc_id
-                self._skip_requested = False
 
             self.logger.info(f"Playing chunk {task.chunk_index + 1}/{task.total_chunks} for doc {task.doc_id}...")
             success = self.audio_player.play_file(task.audio_path)
+            if last_chunk:
+                with self._lock:
+                    if self._current_doc_id == task.doc_id:
+                        self._current_doc_done = True
 
-            if success and task.chunk_index + 1 == task.total_chunks:
+            if success and last_chunk:
                 self.logger.info(f"Finished playback for document {task.doc_id}.")
                 if self.on_playback_complete:
                     self.on_playback_complete(task.doc_id)

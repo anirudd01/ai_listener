@@ -48,6 +48,8 @@ class ClipboardMonitorLiveTest(unittest.TestCase):
             self.copies.get(timeout=0.7)
 
     def test_copy_and_recopy(self):
+        # Test writes come from a window that is gone at once (a background write); act as the user's own copy.
+        self.monitor._clipboard_writer = lambda: (False, "test copy, as the app in front")
         copy_marked(A)
         self.assertEqual(self.next_copy(), A)
         self.now += 10
@@ -62,6 +64,16 @@ class ClipboardMonitorLiveTest(unittest.TestCase):
         self.assertEqual(self.next_copy(), B)
         self.now += 1
         copy_marked(A)  # put back, as Wispr Flow does after pasting
+        self.assert_nothing_read()
+
+    def test_late_background_write_of_earlier_text_is_not_read_again(self):
+        copy_marked(A)
+        self.assertEqual(self.next_copy(), A)
+        self.now += 30
+        copy_marked(B)
+        self.assertEqual(self.next_copy(), B)
+        self.now += 30  # well past the quick-restore window
+        copy_marked(A)  # written back by a program that is not in front
         self.assert_nothing_read()
 
     def test_running_app_ignores_marked_test_writes(self):

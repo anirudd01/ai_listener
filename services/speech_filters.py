@@ -22,6 +22,8 @@ def speak_path(path: str) -> str:
     path = path.strip().strip('"')
     is_folder = path.endswith(("\\", "/"))
     parts = [p for p in re.split(r"[\\/]+", path) if p]
+    # Folders named by a GUID, hash or token are not worth saying: name the folder above instead.
+    parts = [p for p in parts if remove_secrets(p)[0].strip(" .") == p.strip(" .")] or parts[:1]
     if not parts:
         return path
     last = parts[-1]
@@ -64,17 +66,27 @@ _SECRET_PATTERNS = [
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"),
     re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"),
-    # Hex groups joined by hyphens or colons (GUIDs, fingerprints), with at least one digit and letter.
-    re.compile(r"\b(?=[0-9A-Fa-f:-]*\d)(?=[0-9A-Fa-f:-]*[A-Fa-f])[0-9A-Fa-f]{2,}(?:[-:][0-9A-Fa-f]{2,}){3,}\b"),
-    # Plain hex hashes of 7+ characters (short git hashes up to SHA-256), with a digit and a letter.
-    # Date-stamped labels such as "20261112a" (a version letter after a date) are kept.
+    # GUIDs in the 8-4-4-4-12 shape, even all digits, optionally in braces. May follow a word joined
+    # by "_" or "-" (doc_<guid>): the joiner goes too, so "doc" is said rather than "doc underscore".
+    re.compile(
+        r"(?:(?<=[A-Za-z0-9])[_-]|(?<![A-Za-z0-9_-]))\{?[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}?"
+        r"(?![A-Za-z0-9])"
+    ),
+    # Hex groups joined by hyphens or colons (fingerprints, trace ids), with at least one digit and letter.
+    re.compile(
+        r"(?:(?<=[A-Za-z0-9])_|(?<![A-Za-z0-9_]))(?=[0-9A-Fa-f:-]*\d)(?=[0-9A-Fa-f:-]*[A-Fa-f])"
+        r"[0-9A-Fa-f]{2,}(?:[-:][0-9A-Fa-f]{2,}){3,}(?![A-Za-z0-9])"
+    ),
+    # Plain hex hashes of 7+ characters (short git hashes up to SHA-256), with a digit and a letter,
+    # plus any hex groups hyphened on ("3f2504e0-4f89"). Date-stamped labels such as "20261112a"
+    # (a version letter after a date) are kept.
     re.compile(
         r"\b(?:0x)?(?!(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:[0-3]\d)?[A-Fa-f]{1,2}\b)"
-        r"(?=[0-9A-Fa-f]*\d)(?=[0-9A-Fa-f]*[A-Fa-f])[0-9A-Fa-f]{7,}\b"
+        r"(?=[0-9A-Fa-f]*\d)(?=[0-9A-Fa-f]*[A-Fa-f])[0-9A-Fa-f]{7,}(?:-[0-9A-Fa-f]{2,})*\b"
     ),
 ]
-# Candidate long tokens (base64, base32, random keys); _looks_random decides.
-_LONG_TOKEN = re.compile(r"(?<![\w+/=-])[A-Za-z0-9][A-Za-z0-9_+/=-]{23,}")
+# Candidate random tokens (base64, base32, ULIDs, nano ids, random keys); _looks_random decides.
+_LONG_TOKEN = re.compile(r"(?<![\w+/=-])[A-Za-z0-9][A-Za-z0-9_+/=-]{11,}")
 # Random strings switch between letters and digits often; words, identifiers and dates rarely do.
 _MIN_LETTER_DIGIT_SWITCHES = 5
 
@@ -103,7 +115,8 @@ def remove_secrets(text: str) -> tuple[str, int]:
     if removed:
         # Tidy what the removals leave behind: empty quotes/backticks/brackets and stray spaces.
         text = re.sub(r"(`|\"|')\s*\1", "", text)
-        text = re.sub(r"\(\s*\)|\[\s*\]", "", text)
+        text = re.sub(r"(?<!\S)\*{2,6}(?!\S)", "", text)  # "**<id>**" leaves a bare "****"
+        text = re.sub(r"\(\s*\)|\[\s*\]|\{\s*\}", "", text)
         text = re.sub(r"[ \t]{2,}", " ", text)
         text = re.sub(r"[ \t]+([.,;:!?])", r"\1", text)
     return text, removed

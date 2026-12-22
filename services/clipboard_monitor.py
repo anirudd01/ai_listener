@@ -21,6 +21,11 @@ REPEAT_COPY_DEBOUNCE_SECONDS = 3.0
 # Tools such as Wispr Flow put text on the clipboard, paste it, then put the previous clipboard
 # back. A change back to the text from before the last change, this soon after it, is that restore.
 RESTORE_WINDOW_SECONDS = 5.0
+# Some restores come much later (15-60 s) or after several changes (logs 2026-12-14 to 12-19). Text
+# seen on the clipboard this recently, written back by a program other than the one in front (so not
+# the user's own copy), is also a restore. The user's own re-copy of it is still read.
+RECENT_TEXT_SECONDS = 300.0
+RECENT_TEXT_LIMIT = 30
 # Retry a failed clipboard read (another app may still hold the clipboard) this often, this many times.
 READ_RETRY_MS = 250
 READ_RETRY_LIMIT = 8
@@ -57,16 +62,22 @@ class CopyFilter:
         self.clock = clock
         self._previous: tuple[str, float] | None = None  # last clipboard text seen, and when
         self._before_previous: str | None = None  # the clipboard text before that
+        self._recent: dict[str, float] = {}  # clipboard texts seen lately -> when last seen
         self._last_accepted_text = ""
         self._last_accepted_at = 0.0
 
-    def decide(self, text: str | None) -> tuple[bool, str]:
-        """Returns (read it aloud?, reason) for one clipboard change, and records the change."""
+    def decide(self, text: str | None, background_write: bool = False) -> tuple[bool, str]:
+        """Returns (read it aloud?, reason) for one clipboard change, and records the change.
+
+        background_write: the change was written by a program other than the one in front (or by
+        no window at all), so it is not the user's own copy.
+        """
         now = self.clock()
         current = (text or "").strip()
         previous, before_previous = self._previous, self._before_previous
         self._before_previous = previous[0] if previous else None
         self._previous = (current, now)
+        seen_recently = self._remember(current, now)
 
         if not current:
             return False, "empty or non-text clipboard"
@@ -78,6 +89,8 @@ class CopyFilter:
             and now - previous[1] < self.restore_window_seconds
         ):
             return False, "clipboard restored to its previous text by another app"
+        if background_write and seen_recently:
+            return False, "earlier clipboard text written back by a background app"
         if len(current) < self.min_length and describe_path_copy(current) is None:
             return False, f"short content ({len(current)} < {self.min_length} chars)"
 
@@ -87,6 +100,19 @@ class CopyFilter:
         self._last_accepted_text = current
         self._last_accepted_at = now
         return True, "replay" if is_repeat else "new"
+
+    def _remember(self, current: str, now: float) -> bool:
+        """Records the text as seen now; returns whether it was seen within RECENT_TEXT_SECONDS."""
+        for old, seen_at in list(self._recent.items()):
+            if now - seen_at >= RECENT_TEXT_SECONDS:
+                del self._recent[old]
+        seen_recently = current in self._recent
+        if current:
+            self._recent.pop(current, None)
+            self._recent[current] = now  # newest last
+            while len(self._recent) > RECENT_TEXT_LIMIT:
+                del self._recent[next(iter(self._recent))]
+        return seen_recently
 
 
 def _win32_functions():
@@ -114,13 +140,62 @@ def _win32_functions():
         "PostQuitMessage": (None, [ctypes.c_int]),
         "SetTimer": (ctypes.c_size_t, [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]),
         "KillTimer": (wintypes.BOOL, [wintypes.HWND, ctypes.c_size_t]),
+        "GetClipboardOwner": (wintypes.HWND, []),
+        "GetForegroundWindow": (wintypes.HWND, []),
+        "GetWindowThreadProcessId": (wintypes.DWORD, [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]),
     }
     for name, (restype, argtypes) in signatures.items():
         func = getattr(user32, name)
         func.restype, func.argtypes = restype, argtypes
     kernel32.GetModuleHandleW.restype = wintypes.HMODULE
     kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
+    ]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    for name in ("Process32FirstW", "Process32NextW"):
+        func = getattr(kernel32, name)
+        func.restype, func.argtypes = wintypes.BOOL, [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry)]
     return user32, kernel32
+
+
+class _ProcessEntry(ctypes.Structure):
+    """PROCESSENTRY32W, for reading each process's parent."""
+
+    _fields_ = [
+        ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+        ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+        ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_wchar * 260),
+    ]
+
+
+TH32CS_SNAPPROCESS = 0x00000002
+INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
+# Apps built on WebView2 (Teams, new Outlook, WhatsApp) copy from a msedgewebview2.exe child process,
+# one or two levels below the app's window process (checked 2026-12-22).
+OWNER_ANCESTOR_LEVELS = 4
+
+
+def is_same_app(owner_pid: int, front_pid: int, parents: dict[int, int]) -> bool:
+    """True if the clipboard owner is the app in front or runs under it (a few levels of child process)."""
+    pid = owner_pid
+    for _ in range(OWNER_ANCESTOR_LEVELS + 1):
+        if not pid:
+            return False
+        if pid == front_pid:
+            return True
+        pid = parents.get(pid, 0)
+    return False
+
+
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 
 WNDPROC = ctypes.WINFUNCTYPE(wintypes.LPARAM, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
@@ -296,14 +371,77 @@ class ClipboardMonitor:
             return
         self._last_sequence = sequence
 
-        accept, reason = self.filter.decide(text)
+        background, source = self._clipboard_writer()
+        accept, reason = self.filter.decide(text, background_write=background)
         length = len((text or "").strip())
         if not accept:
             if length:
-                self.logger.info(f"Ignored clipboard change: {reason}.")
+                self.logger.info(f"Ignored clipboard change: {reason} ({source}).")
             return
         if reason == "replay":
-            self.logger.info(f"Same text copied again ({length} chars); replaying.")
+            self.logger.info(f"Same text copied again ({length} chars, {source}); replaying.")
         else:
-            self.logger.info(f"New valid clipboard content detected ({length} chars).")
+            self.logger.info(f"New valid clipboard content detected ({length} chars, {source}).")
         self.on_text_copied(text.strip())
+
+    def _window_pid(self, hwnd) -> int:
+        """Returns the id of the process that owns a window (0 for no window)."""
+        if not hwnd:
+            return 0
+        pid = wintypes.DWORD()
+        self._user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return pid.value
+
+    def _process_name(self, pid: int) -> str:
+        """Returns a process's executable name, or 'none' / 'pid N' when it cannot be read."""
+        if not pid:
+            return "none"
+        handle = self._kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return f"pid {pid}"
+        try:
+            buffer = ctypes.create_unicode_buffer(520)
+            size = wintypes.DWORD(len(buffer))
+            if not self._kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+                return f"pid {pid}"
+            return buffer.value.rsplit("\\", 1)[-1]
+        finally:
+            self._kernel32.CloseHandle(handle)
+
+    def _parent_pids(self) -> dict[int, int]:
+        """Maps every running process id to its parent's id (one snapshot, a few ms)."""
+        snapshot = self._kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if not snapshot or snapshot == INVALID_HANDLE_VALUE:
+            return {}
+        parents: dict[int, int] = {}
+        try:
+            entry = _ProcessEntry()
+            entry.dwSize = ctypes.sizeof(_ProcessEntry)
+            more = self._kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+            while more:
+                parents[entry.th32ProcessID] = entry.th32ParentProcessID
+                more = self._kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+        finally:
+            self._kernel32.CloseHandle(snapshot)
+        return parents
+
+    def _clipboard_writer(self) -> tuple[bool, str]:
+        """Returns (written in the background?, 'from X, in front Y') for the current clipboard.
+
+        The user's own copy is written by the program in front, or by a child process of it (WebView2
+        apps). A write by another program, or by no window at all (as clipboard-restoring tools do),
+        is a background write.
+        """
+        try:
+            owner_pid = self._window_pid(self._user32.GetClipboardOwner())
+            front_pid = self._window_pid(self._user32.GetForegroundWindow())
+            if not owner_pid:
+                background = True
+            elif owner_pid == front_pid:
+                background = False
+            else:
+                background = not is_same_app(owner_pid, front_pid, self._parent_pids())
+            source = f"from {self._process_name(owner_pid)}, in front {self._process_name(front_pid)}"
+        except Exception as e:  # noqa: BLE001 - writer details are a hint; never lose the copy over them
+            return False, f"writer unknown: {e}"
+        return background, source

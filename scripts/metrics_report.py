@@ -5,8 +5,13 @@ Only fresh OpenAI generations are logged; audio replayed from the store makes no
 
 import argparse
 import json
+import sys
 from collections import defaultdict
 from pathlib import Path
+
+# Run as a plain script from any folder: make the repo root importable and the default log path absolute.
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
 
 from utils.pricing import MP3_BYTES_PER_SEC, estimate_cost_usd
 
@@ -28,7 +33,7 @@ def new_group() -> list:
 def main() -> None:
     """Reads metrics log lines and prints cost and audio-duration totals."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("path", nargs="?", default="logs/metrics.log", help="metrics log file")
+    parser.add_argument("path", nargs="?", default=str(REPO_ROOT / "logs" / "metrics.log"), help="metrics log file")
     parser.add_argument("--daily", action="store_true", help="also print a per-day breakdown")
     parser.add_argument("--monthly", action="store_true", help="also print a per-month breakdown")
     parser.add_argument("--by-model", action="store_true", help="also print a per-model breakdown")

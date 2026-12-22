@@ -119,9 +119,12 @@ def main() -> None:
         on_skip_document=pipeline.skip_current_document,
         on_stop_audio=pipeline.stop_everything,
         on_replay_document=pipeline.replay_current_document,
-        on_exit=shutdown
+        on_exit=shutdown,
+        on_toggle_audio=pipeline.toggle_pause_audio,
+        is_audio_paused=pipeline.audio_player.is_paused,
     )
     tts_service.notifier = tray_app.notify
+    pipeline.audio_player.on_stall = tray_app.flash
 
     def run_startup_sequence(app: SystemTrayApp) -> None:
         """Runs the slow, network-bound startup work in the background, after the icon is already visible."""

@@ -6,6 +6,7 @@ from collections.abc import Callable
 import pystray
 from PIL import Image
 
+from ui.control_panel import ControlPanel, PanelButton
 from ui.icon_art import draw_waveform_icon
 from utils.logger import get_logger
 
@@ -23,9 +24,11 @@ class SystemTrayApp:
         on_skip_document: Callable[[], None],
         on_stop_audio: Callable[[], None],
         on_replay_document: Callable[[], None],
-        on_exit: Callable[[], None]
+        on_exit: Callable[[], None],
+        on_toggle_audio: Callable[[], None] | None = None,
+        is_audio_paused: Callable[[], bool] | None = None,
     ):
-        """Initializes tray application callbacks and menu structures."""
+        """Initializes tray application callbacks, menu structures and the left-click button panel."""
         self.on_pause_monitoring = on_pause_monitoring
         self.on_resume_monitoring = on_resume_monitoring
         self.is_monitoring = is_monitoring
@@ -35,10 +38,28 @@ class SystemTrayApp:
         self.on_stop_audio = on_stop_audio
         self.on_replay_document = on_replay_document
         self.on_exit = on_exit
+        self.on_toggle_audio = on_toggle_audio
+        self.is_audio_paused = is_audio_paused or (lambda: False)
 
         self.logger = get_logger()
         self.icon: pystray.Icon | None = None
         self._thread: threading.Thread | None = None
+        self.panel = ControlPanel(self._panel_buttons())
+
+    def _panel_buttons(self) -> list[PanelButton]:
+        """The left-click panel: big square buttons for the everyday controls (Exit stays in the menu)."""
+        toggle_audio = self.on_toggle_audio or self.on_pause_audio
+        return [
+            PanelButton("🔁", "Replay", self.on_replay_document),
+            PanelButton("⏭️", "Skip", self.on_skip_document),
+            PanelButton("⏯️", lambda: "Resume audio" if self.is_audio_paused() else "Pause audio", toggle_audio),
+            PanelButton("⏹️", "Stop audio", self.on_stop_audio),
+            PanelButton(
+                "📋", lambda: "Pause monitoring" if self.is_monitoring() else "Resume monitoring",
+                self._toggle_monitoring,
+            ),
+            PanelButton("✖️", "Close", lambda: None),
+        ]
 
     def _create_icon_image(self, paused: bool = False) -> Image.Image:
         """Returns the 64x64 tray icon: coloured waveform when active, grey when paused."""
@@ -64,6 +85,8 @@ class SystemTrayApp:
     def _build_menu(self) -> pystray.Menu:
         """Constructs system tray context menu items."""
         return pystray.Menu(
+            # Hidden default item: a left-click on the icon opens the button panel; right-click shows this menu.
+            pystray.MenuItem("Open controls", lambda: self.panel.show(), default=True, visible=False),
             pystray.MenuItem(
                 lambda item: "⏸️ Pause Monitoring" if self.is_monitoring() else "▶️ Resume Monitoring",
                 self._toggle_monitoring
@@ -80,20 +103,6 @@ class SystemTrayApp:
             pystray.MenuItem("❌ Exit AI Listener", lambda: self.stop())
         )
 
-    def _setup_left_click(self) -> None:
-        """Hooks left-click on Windows pystray icon to open the popup menu."""
-        if self.icon and hasattr(self.icon, '_message_handlers'):
-            try:
-                import pystray._win32 as pystray_win32
-                orig_notify = self.icon._on_notify
-                def custom_notify(wparam, lparam):
-                    if lparam == pystray_win32.win32.WM_LBUTTONUP:
-                        lparam = pystray_win32.win32.WM_RBUTTONUP
-                    return orig_notify(wparam, lparam)
-                self.icon._message_handlers[pystray_win32.win32.WM_NOTIFY] = custom_notify
-            except Exception as e:  # noqa: BLE001 - relies on pystray internals; optional feature
-                self.logger.debug(f"Left-click hook skipped or unsupported: {e}")
-
     def start_non_blocking(self) -> None:
         """Starts system tray icon in a dedicated background thread."""
         self.icon = pystray.Icon(
@@ -102,7 +111,7 @@ class SystemTrayApp:
             title="AI Listener - Active",
             menu=self._build_menu()
         )
-        self._setup_left_click()
+        self.panel.start()
         self._thread = threading.Thread(target=self.icon.run, daemon=True, name="TrayIconThread")
         self._thread.start()
         self.logger.info("System tray icon started.")
@@ -115,6 +124,10 @@ class SystemTrayApp:
             self.icon.notify(message, title or "AI Listener")
         except Exception as e:  # noqa: BLE001 - notifications are best effort
             self.logger.debug(f"Tray notification skipped or unsupported: {e}")
+
+    def flash(self, message: str) -> None:
+        """Shows a small notice near the tray that closes itself after a few seconds."""
+        self.panel.toast(message)
 
     def set_title(self, title: str) -> None:
         """Updates the tray icon tooltip text."""
@@ -133,7 +146,7 @@ class SystemTrayApp:
             title="AI Listener - Starting...",
             menu=self._build_menu()
         )
-        self._setup_left_click()
+        self.panel.start()
 
         def setup(icon) -> None:
             icon.visible = True
@@ -147,5 +160,6 @@ class SystemTrayApp:
     def stop(self) -> None:
         """Stops system tray icon."""
         self.logger.info("Stopping system tray application...")
+        self.panel.stop()
         if self.icon:
             self.icon.stop()

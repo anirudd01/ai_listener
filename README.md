@@ -125,16 +125,22 @@ Copy Text (Ctrl+A + Ctrl+C)
 
 ## 🎛️ System Tray Options
 
-When running, AI Listener operates quietly in your system tray (supporting both **left-click** and **right-click**):
+When running, AI Listener operates quietly in your system tray.
+
+**Left-click** the icon for a panel of large square buttons: Replay, Skip, Pause/Resume audio, Stop audio, Pause/Resume monitoring and Close. The panel closes after a button is pressed, when you click elsewhere, on Escape, or after 30 seconds.
+
+**Right-click** the icon for the full menu, which is the only place with Exit:
 
 - ⏸️ **Pause / Resume Monitoring**: Temporarily disable clipboard detection. While paused the tray icon (an orange-to-pink waveform) turns grey and the tooltip says "Paused".
 - ⏯️ **Pause Audio / Resume Audio**: Pause or unpause playback.
 - ─── *(Line Divider)* ───
-- ⏭️ **Skip Current Document**: Instantly stop current document audio and move to next.
+- ⏭️ **Skip Current Document**: Instantly stop the document being read and move on to the next one; documents copied after it stay queued. (Stop Audio clears the whole queue.)
 - 🔁 **Replay Current Document**: Re-chunk and replay the last copied document.
 - ─── *(Line Divider)* ───
 - ⏹️ **Stop Audio**: Immediately clear all pending playback queues and stop audio.
 - ❌ **Exit**: Cleanly shut down background workers and exit without errors.
+
+**Stuck playback:** if a clip is still "playing" 5 seconds after its own length (pauses not counted), the sound system has stopped moving, usually after the Windows sound output changed. AI Listener logs a warning in `logs/app.log` and shows a small notice at the bottom right for 5 seconds; restart the app to clear it. Automatic recovery (restart the sound system and replay the clip) is written but switched off (`AUTO_RECOVER_STALLED_PLAYBACK` in `services/audio_player.py`).
 
 ---
 
@@ -171,9 +177,9 @@ Only fresh OpenAI generations are logged; audio replayed from the store makes no
 Summarise usage with the bundled report (totals, plus optional breakdowns; it also flags truncated responses):
 
 ```bash
-python metrics_report.py                         # totals: requests, characters, estimated spend, audio length
-python metrics_report.py --monthly --by-model    # per month and per model, with cost per audio minute
-python metrics_report.py --daily                 # per day
+python scripts/metrics_report.py                        # totals: requests, characters, estimated spend, audio length
+python scripts/metrics_report.py --monthly --by-model   # per month and per model, with cost per audio minute
+python scripts/metrics_report.py --daily                # per day
 ```
 
 `estimated_cost_usd` is the app's own estimate, not an OpenAI invoice. For gpt-4o-mini-tts it is about $0.015 per minute of generated audio plus a small text-input charge (see `utils/pricing.py` for rates and sources); the report also recalculates older entries with the current rates.
@@ -185,7 +191,8 @@ python metrics_report.py --daily                 # per day
 ```text
 AI_listener/
 ├── main.py                   # Application entry point & startup validation
-├── metrics_report.py         # Usage and cost summary from logs/metrics.log
+├── scripts/
+│   └── metrics_report.py     # Usage and cost summary from logs/metrics.log
 ├── Start AI Listener.vbs     # Silent launcher (desktop shortcut target)
 ├── CLAUDE.md                 # Notes for AI coding assistants
 ├── tests/                    # Automated tests (python -m unittest discover -s tests -t .)

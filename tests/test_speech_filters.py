@@ -3,7 +3,7 @@
 import unittest
 
 from services.clipboard_monitor import CopyFilter
-from services.speech_filters import describe_path_copy, remove_secrets
+from services.speech_filters import describe_path_copy, remove_secrets, speak_path
 from services.text_cleaner import TextCleaner
 
 
@@ -52,6 +52,24 @@ class SecretTest(unittest.TestCase):
         self.assertRemoved("e2ff793b7e8184c782578e786e8f8ef973f184e2ac0c5d48034faede650f5c88")
         self.assertRemoved("3f2504e0-4f89-11d3-9a0c-0305e82c3301")
         self.assertRemoved("AB:CD:12:34:56:78:9A:BC")
+
+    def test_ids(self):
+        self.assertRemoved("12345678-1234-1234-1234-123456789012")  # all-digit GUID (heard 2026-12-19)
+        self.assertRemoved("{3f2504e0-4f89-11d3-9a0c-0305e82c3301}")
+        self.assertRemoved("3F2504E0-4F89-11D3-9A0C-0305E82C3301")
+        self.assertRemoved("3f2504e0-4f89")
+        self.assertRemoved("01ARZ3NDEKTSV4RRFFQ69G5FAV")  # ULID
+        self.assertRemoved("V1StGXR8_Z5jdHi6B-myT")  # nano id
+        self.assertRemoved("u_9f8e7d6c5b4a")
+        self.assertRemoved("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")  # trace id
+
+    def test_id_joined_to_a_word_goes_with_its_joiner(self):
+        self.assertEqual(remove_secrets("Open doc_3f2504e0-4f89-11d3-9a0c-0305e82c3301 now.")[0], "Open doc now.")
+        self.assertEqual(remove_secrets("Bold **3f2504e0-4f89-11d3-9a0c-0305e82c3301** here.")[0], "Bold here.")
+
+    def test_guid_folder_in_a_path_is_not_said(self):
+        self.assertEqual(speak_path(r"C:\data\3f2504e0-4f89-11d3-9a0c-0305e82c3301\report.json"), "data, report.json")
+        self.assertEqual(speak_path("C:\\runs\\3f2504e0-4f89-11d3-9a0c-0305e82c3301\\"), "runs")
 
     def test_jwt(self):
         self.assertRemoved("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U")
